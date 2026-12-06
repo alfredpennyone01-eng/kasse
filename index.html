@@ -88,6 +88,13 @@ textarea{width:100%;min-height:120px;background:var(--g1);border:0;border-radius
 .tg i{flex:none;width:51px;height:31px;border-radius:999px;background:var(--g3);position:relative;transition:background .2s}
 .tg i::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2);transition:transform .2s}
 .tg.on i{background:var(--grn)}.tg.on i::after{transform:translateX(20px)}
+.lock{position:fixed;inset:0;background:#000;color:#fff;z-index:100;display:none;flex-direction:column;align-items:center;justify-content:center;padding:32px;text-align:center}
+.lock.on{display:flex}
+.lock .ic{width:84px;height:84px;border-radius:22px;background:#fff;color:#000;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:800;margin-bottom:22px}
+.lock h1{font-size:28px;font-weight:800;letter-spacing:-.6px}
+.lock p{color:#a6a6a6;font-size:15px;margin:8px 0 34px}
+.lock .btn{background:#fff;color:#000;max-width:320px;display:flex;gap:10px;align-items:center;justify-content:center}
+.lock .btn svg{width:22px;height:22px}
 .card{background:var(--g1);border-radius:12px;padding:16px;margin-bottom:10px;width:100%;text-align:left;display:block}
 .card .h{display:flex;justify-content:space-between;font-weight:700;font-size:16px}
 .card .d{font-size:13px;color:var(--g4);margin-top:6px;display:flex;gap:12px;flex-wrap:wrap}
@@ -151,6 +158,9 @@ textarea{width:100%;min-height:120px;background:var(--g1);border:0;border-radius
     <div class="sec"><h2>Datum</h2></div>
     <button class="tg" id="tg-date"><span><b>Datum bei Einträgen</b><small>Aus, wenn die Gelder unregelmäßig reinkommen</small></span><i></i></button>
 
+    <div class="sec"><h2>Sperre</h2></div>
+    <button class="tg" id="tg-lock"><span><b>Face ID beim Öffnen</b><small>Die App ist nur mit Face ID oder iPhone-Code zu öffnen</small></span><i></i></button>
+
     <div class="sec"><h2>Datensicherung</h2></div>
     <p class="note">Die Daten liegen nur auf diesem Handy im Browser. Ab und zu „Backup kopieren“ drücken und den Text z. B. in WhatsApp an dich selbst schicken. So geht nichts verloren, wenn der Browser-Verlauf gelöscht wird.</p>
     <button class="btn sec2" id="bk-copy">Backup kopieren</button>
@@ -169,6 +179,12 @@ textarea{width:100%;min-height:120px;background:var(--g1);border:0;border-radius
 
 <div class="ov" id="ov"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
+<div class="lock" id="lock">
+  <div class="ic">€</div>
+  <h1>Kasse gesperrt</h1>
+  <p>Entsperren mit Face ID</p>
+  <button class="btn" id="unlock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M9 9v1M15 9v1M12 9v4h-1M9 16c1.8 1.4 4.2 1.4 6 0"/></svg>Mit Face ID entsperren</button>
+</div>
 
 <script>
 const KEY='fahrerkasse_v1';
@@ -236,6 +252,7 @@ function render(){
     :'<div class="empty">Noch keine abgeschlossenen Abrechnungen.</div>';
   document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>histSheet(b.dataset.h));
   $('#tg-date').classList.toggle('on',!!S.showDate);
+  $('#tg-lock').classList.toggle('on',!!(S.lock&&S.credId));
   $('#set-pct-big').textContent=fmt(S.pct).replace(',00','')+' %';
 }
 function esc(s){return String(s||'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
@@ -316,6 +333,31 @@ function histSheet(id){
   };
 }
 
+// Face ID (WebAuthn)
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const ub64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4)),c=>c.charCodeAt(0));
+const canLock=()=>!!(window.PublicKeyCredential&&navigator.credentials&&window.isSecureContext);
+async function verify(){
+  await navigator.credentials.get({publicKey:{challenge:rnd(32),allowCredentials:[{type:'public-key',id:ub64u(S.credId)}],userVerification:'required',timeout:60000}});
+}
+function showLock(){if(S.lock&&S.credId){close();$('#lock').classList.add('on')}}
+$('#unlock').onclick=async()=>{
+  try{await verify();$('#lock').classList.remove('on')}
+  catch(e){toast('Nicht erkannt, nochmal versuchen')}
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')showLock()});
+$('#tg-lock').onclick=async()=>{
+  if(S.lock&&S.credId){
+    try{await verify()}catch(e){toast('Nicht erkannt');return}
+    S.lock=false;S.credId=null;save();render();toast('Face ID aus');return;
+  }
+  if(!canLock()){toast('Face ID wird hier nicht unterstützt');return}
+  try{
+    const c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'Fahrer-Kasse'},user:{id:rnd(16),name:'Fahrer-Kasse',displayName:'Fahrer-Kasse'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},timeout:60000}});
+    S.credId=b64u(c.rawId);S.lock=true;save();render();toast('Face ID an');
+  }catch(e){toast('Einrichtung abgebrochen')}
+};
 $('#tg-date').onclick=()=>{S.showDate=!S.showDate;save();render();toast(S.showDate?'Datum an':'Datum aus')};
 $('#fab').onclick=()=>entrySheet(null);
 $('#add-extra').onclick=()=>extraSheet(null);
@@ -344,6 +386,7 @@ $('#bk-load').onclick=()=>{
   $('#bo').onclick=()=>{try{const d=JSON.parse($('#bt').value);if(!d.current||!d.history)throw 0;S=d;save();render();$('#set-pct').value=fmt(S.pct).replace(',00','');close();toast('Wiederhergestellt')}catch(e){toast('Backup-Text ungültig')}};
 };
 render();
+showLock();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 </script>
 </body>
